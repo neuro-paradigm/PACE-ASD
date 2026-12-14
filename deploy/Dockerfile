@@ -1,11 +1,11 @@
 # PACE inference image: the 15 released ensemble members, the inference code
-# and the clinician dashboard. Nothing for training or cross-validation.
+# and a simple web page. Nothing for training or cross-validation.
 #
 # Build from the repository root:
 #   docker build -f deploy/Dockerfile -t pace-inference:1.2.0 .
 # Run:
 #   docker run --rm -p 8000:8000 pace-inference:1.2.0
-#   -> dashboard at http://localhost:8000, API at http://localhost:8000/api
+#   -> web page at http://localhost:8000, API at http://localhost:8000/api
 #
 # Research software, not a medical device.
 

@@ -1,13 +1,13 @@
-# PACE inference container and clinician console
+# PACE inference container and web page
 
 A Docker image for inference only. It contains the 15 released ensemble members
 (`models/release`, 3 outer folds × 5 seeds), the six source modules that
 `PACEPredictor` imports, MediaPipe Pose with its heavy model (pre-fetched, so
-the container runs offline) and a browser dashboard. Training,
+the container runs offline) and a simple web page for running it. Training,
 cross-validation, data and analysis scripts are left out.
 
-**Research software, not a medical device.** The dashboard states this on
-every screen. The score is not a diagnosis, a screening result or a measure of
+**Research software, not a medical device.** The web page states this
+next to every result. The score is not a diagnosis, a screening result or a measure of
 severity (see the main README for the cohort's limitations).
 
 ## Build and run
@@ -21,36 +21,31 @@ docker run --rm -p 8000:8000 pace-inference:1.2.0
 
 or `docker compose -f deploy/docker-compose.yml up --build`.
 
-Open <http://localhost:8000> for the dashboard. The same port serves the API,
-so the dashboard talks to the container directly: no other backend is
-involved.
+Open <http://localhost:8000>. The same port serves the web page and the API,
+so the page talks to the container directly: no other backend is involved.
 
-## Dashboard
+## Web page
 
-* **New assessment**: case ID, age, sex, recording date, assessor and notes,
-  plus a video (`.mp4 .avi .mov .mkv …`) or a `(300, 33, 2)` landmark array
-  (`.npy`, from `src/preprocess.py`). Case details stay in the browser tab
-  (`sessionStorage`, cleared when the tab closes). Only the recording is
-  uploaded, and the server deletes it once scoring is done.
-* **Ensemble model score**: the calibrated mean over the 15 members, with
-  the threshold, the members' range and SD, and how many members fall on the
-  same side of the threshold.
-* **Agreement of the 15 members**: every member's score, grouped by fold.
-  Hover a dot for its logit and validation AUC.
-* **Recording quality**: detected and rejected frames, onset, resolution,
-  frame rate, truncation and timings, with checks flagged (short tracked
-  segment, truncated video, members disagreeing, trivial selection).
-* **Movement replay**: the prepared skeleton, animated, with the 15-frame
-  blocks each member selected. Click a block to jump to it.
-* **What the models were sensitive to**: gradient × input by body region,
-  signal type and landmark, drawn on the child's mean pose.
-* **Limb speed**: wrist and ankle traces, with the segments most members
-  selected shaded.
-* **Export JSON** and **Print report** for the record.
+A single page in the style of a product site: a short introduction, one
+upload card, how it works, and the limitations. Drop a video (`.mp4 .avi
+.mov .mkv …`) or a `(300, 33, 2)` landmark array (`.npy`, from
+`src/preprocess.py`) and press **Analyze**. The result shows:
 
-To serve the dashboard from somewhere else (another web server, or
-`index.html` opened from disk), click the connection pill in the top bar and
-enter the container's URL. Set `PACE_CORS_ORIGINS` to that origin.
+* the model score (calibrated mean of the 15 members) on a 0–1 bar with the
+  threshold, and whether it is above or below it;
+* the details: models in agreement, spread and range across models, frames
+  with the body tracked, frames discarded, input size, frame rate and
+  processing time;
+* a note when too little of the recording was tracked, the video was cut to
+  300 frames, or the models disagree.
+
+**Download details (JSON)** saves the full output (every member's score, the
+selected segments and the attribution shares). The browser keeps nothing
+except the server address. The server deletes each upload once it is scored.
+
+To serve the page from somewhere else (another web server, or `index.html`
+opened from disk), click the status pill in the top bar and enter the
+container's URL. Set `PACE_CORS_ORIGINS` to that origin.
 
 ## API
 
@@ -68,7 +63,7 @@ curl -F "file=@processed/features/asd_1.npy" http://localhost:8000/api/predict
 The response carries the fields of `result.json`, `selected_events.json`
 (`selection`) and `attribution.json` (`attribution`) described in
 `docs/inference.md`. It adds `skeleton`: the prepared positions, the validity
-mask and the limb speeds the dashboard plots.
+mask and the limb speeds.
 
 ## Settings (environment variables)
 

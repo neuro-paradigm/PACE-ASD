@@ -9,7 +9,7 @@ Endpoints
     GET  /api/health      service and model status
     GET  /api/models      the release manifest (one entry per ensemble member)
     POST /api/predict     multipart upload, field "file" (.npy or a video)
-    GET  /                the clinician dashboard (static files)
+    GET  /                the web page (static files)
 
 Uploads are written to a temporary file only for as long as scoring takes and
 are deleted afterwards; the service keeps no record of what it has scored.
