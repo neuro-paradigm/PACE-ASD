@@ -37,10 +37,13 @@ upload card, how it works, and the limitations. Drop a video (`.mp4 .avi
   with the body tracked, frames discarded, input size, frame rate and
   processing time;
 * a note when too little of the recording was tracked, the video was cut to
-  300 frames, or the models disagree.
+  300 frames, or the models disagree;
+* a **movement replay**: the tracked skeleton, animated (play, pause, scrub,
+  0.5–2× speed), above a timeline of the 15-frame blocks showing what fraction
+  of the 15 models selected each one. Click a block to jump to it.
 
 **Download details (JSON)** saves the full output (every member's score, the
-selected segments and the attribution shares). The browser keeps nothing
+selected segments and the attribution shares; the skeleton is left out). The browser keeps nothing
 except the server address. The server deletes each upload once it is scored.
 
 To serve the page from somewhere else (another web server, or `index.html`

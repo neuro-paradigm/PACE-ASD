@@ -86,6 +86,30 @@
         <dl class="details" id="res-details"></dl>
         <ul class="notes" id="res-notes"></ul>
 
+        <div class="replay">
+          <div class="replay-head">
+            <h3>Movement replay &amp; selected segments</h3>
+            <span id="rp-info"></span>
+          </div>
+          <div class="canvas-box">
+            <canvas id="skel" aria-label="Animated body skeleton"></canvas>
+            <span class="overlay" id="rp-frame"></span>
+            <span class="badge" id="rp-badge"></span>
+          </div>
+          <div class="controls">
+            <button class="play" id="rp-play">Play</button>
+            <input type="range" id="rp-scrub" min="0" max="299" value="0" aria-label="Frame">
+            <select id="rp-speed" aria-label="Playback speed">
+              <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+            </select>
+          </div>
+          <svg class="chart" id="c-select" role="img" aria-label="Fraction of models selecting each 15-frame block"></svg>
+          <div class="legend">
+            <span><i style="background:var(--brand-2)"></i>fraction of models selecting the 15-frame block</span>
+            <span><i style="background:var(--line)"></i>no pose detected</span>
+          </div>
+        </div>
+
         <div class="actions">
           <button class="btn ghost" id="res-json">Download details (JSON)</button>
           <button class="btn" data-reset>Analyze another</button>
