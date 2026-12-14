@@ -39,9 +39,23 @@ drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); setFile(e.dataTransfer.files[0]); };
 
+const isNpy = (f) => !!f && f.name.toLowerCase().endsWith(".npy");
+["lm-kind", "lm-w", "lm-h"].forEach((id) => ($(id).oninput = () => { syncNpyOpts(); updateButton(); }));
+function syncNpyOpts() {
+  $("npy-opts").classList.toggle("hidden", !isNpy(file));
+  const prepared = $("lm-kind").value === "prepared";
+  $("lm-size").classList.toggle("hidden", prepared);
+  $("lm-hint").textContent = prepared
+    ? "A (300, 33, 2) array made by src/preprocess.py: hip-centred and scaled by shoulder width."
+    : $("lm-kind").value === "auto"
+      ? "Prepared PACE arrays are recognised automatically. For MediaPipe landmarks, give the size of the video they came from."
+      : "MediaPipe landmarks are in image coordinates, so give the size of the video they came from.";
+}
+
 function setFile(f) {
   file = f || null;
   drop.classList.toggle("has", !!file);
+  syncNpyOpts();
   if (file) {
     const mb = file.size / 1e6;
     $("drop-main").textContent = file.name;
@@ -54,7 +68,8 @@ function setFile(f) {
   updateButton();
 }
 function updateButton() {
-  $("run").disabled = !file || !online;
+  const needSize = isNpy(file) && $("lm-kind").value === "mediapipe" && !($("lm-w").value > 0 && $("lm-h").value > 0);
+  $("run").disabled = !file || !online || needSize;
   $("run").textContent = online ? "Analyze" : "Server offline";
 }
 
@@ -65,7 +80,7 @@ document.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => { se
 // ── analysis ───────────────────────────────────────────────────────────────
 $("run").onclick = () => {
   if (!file) return;
-  const isVideo = !file.name.toLowerCase().endsWith(".npy"), t0 = performance.now(), name = file.name;
+  const isVideo = !isNpy(file), t0 = performance.now(), name = file.name;
   view("v-run");
   $("run-title").textContent = "Uploading…";
   const tick = setInterval(() => {
@@ -75,6 +90,11 @@ $("run").onclick = () => {
 
   const fd = new FormData();
   fd.append("file", file, name);
+  if (!isVideo) {
+    fd.append("landmarks", $("lm-kind").value);
+    for (const [k, id] of [["width", "lm-w"], ["height", "lm-h"], ["fps", "lm-fps"]])
+      if ($(id).value > 0 && !($("lm-kind").value === "prepared")) fd.append(k, $(id).value);
+  }
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `${api()}/api/predict`);
   xhr.responseType = "json";
@@ -108,14 +128,14 @@ function showResult(r, name) {
   $("res-thr-label").style.left = `${r.threshold * 100}%`;
   $("res-thr-label").textContent = `threshold ${fmt(r.threshold)}`;
 
-  const v = r.video;
+  const v = r.video, lm = r.landmarks;
   const rows = [
     ["Models in agreement", `${agree} of ${n}`],
     ["Spread across models", `± ${fmt(r.probability_sd)}`],
     ["Frames with body tracked", `${r.n_detected_frames} of 300`],
     ["Frames discarded", r.n_frames_rejected_implausible],
-    ["Input", v ? `Video · ${v.width}×${v.height}` : "Landmark array"],
-    ["Frame rate", v ? `${fmt(v.fps, 0)} fps` : "—"],
+    ["Input", v ? `Video · ${v.width}×${v.height}` : lm ? `MediaPipe · ${lm.width}×${lm.height}` : "Prepared array"],
+    ["Frame rate", v ? `${fmt(v.fps, 0)} fps` : lm && lm.fps ? `${fmt(lm.fps, 0)} fps` : "—"],
     ["Processing time", `${fmt(r.total_seconds, 1)} s`],
     ["Score range", `${fmt(Math.min(...probs))} – ${fmt(Math.max(...probs))}`],
   ];
@@ -130,7 +150,8 @@ function showResult(r, name) {
   const notes = [];
   if (r.n_detected_frames < 30) notes.push("Very little of the recording was tracked. Re-record with the whole body in view.");
   else if (r.n_detected_frames < 90) notes.push("Only a short stretch of walking was tracked, so the score is less certain.");
-  if (v && v.truncated_frames > 0) notes.push(`Only the first 300 frames were analyzed (${v.truncated_frames} frames ignored).`);
+  const cut = (v || lm || {}).truncated_frames;
+  if (cut > 0) notes.push(`Only the first 300 frames were analyzed (${cut} frames ignored).`);
   if (agree < Math.ceil(n * 0.75)) notes.push(`The models disagree (${agree} of ${n} on the same side of the threshold).`);
   $("res-notes").innerHTML = "";
   for (const t of notes) { const li = document.createElement("li"); li.textContent = t; $("res-notes").appendChild(li); }
@@ -185,7 +206,7 @@ function renderReplay(r) {
   if (sel) for (const b of sel.blocks) blockFrac[b.block] = b.selected_by_fraction_of_models;
   rp = { r, sk, frame: validIdx[0] || 0, playing: false, raf: 0, last: 0, lastValid, L, blockFrac, bounds,
     nM: r.member_probabilities.length, span: Math.min(T, Math.ceil((lastValid + 1) / L) * L),
-    fps: r.video && r.video.fps > 1 ? r.video.fps : 30 };
+    fps: (r.video && r.video.fps > 1 && r.video.fps) || (r.landmarks && r.landmarks.fps > 1 && r.landmarks.fps) || 30 };
 
   const scrub = $("rp-scrub");
   scrub.max = lastValid; scrub.value = rp.frame;

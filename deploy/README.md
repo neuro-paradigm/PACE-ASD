@@ -27,9 +27,21 @@ so the page talks to the container directly: no other backend is involved.
 ## Web page
 
 A single page in the style of a product site: a short introduction, one
-upload card, how it works, and the limitations. Drop a video (`.mp4 .avi
-.mov .mkv …`) or a `(300, 33, 2)` landmark array (`.npy`, from
-`src/preprocess.py`) and press **Analyze**. The result shows:
+upload card and how it works. Drop one of the following and press **Analyze**:
+
+* a video (`.mp4 .avi .mov .mkv …`): MediaPipe Pose runs in the container;
+* **MediaPipe Pose landmarks** (`.npy`, shape `(frames, 33, 2)`, or `(frames,
+  33, 3 or 4)` with z and visibility, which are ignored): x and y as MediaPipe
+  returns them (0–1 image coordinates), zero rows where no pose was found,
+  like the files in `processed/keypoints/`. Enter the width and height in
+  pixels of the video the landmarks came from, because preprocessing converts
+  them to pixels before centring and scaling. The frame rate is optional and
+  only sets the replay speed. Recordings longer than 300 frames are cut;
+* a prepared PACE array (`.npy`, `(300, 33, 2)`, from `src/preprocess.py`).
+
+"Detect automatically" tells the two `.npy` kinds apart: prepared arrays are
+hip-centred, so their mid-hip point is at the origin in every frame. The
+result shows:
 
 * the model score (calibrated mean of the 15 members) on a 0–1 bar with the
   threshold, and whether it is above or below it;
@@ -56,17 +68,20 @@ container's URL. Set `PACE_CORS_ORIGINS` to that origin.
 |---|---|---|
 | GET | `/api/health` | status, number of members loaded (must be 15), device |
 | GET | `/api/models` | the release manifest: fold, seed, validation AUC, Platt parameters per member |
-| POST | `/api/predict` | multipart field `file`: a video or a `.npy` landmark array |
+| POST | `/api/predict` | multipart: `file` (video or `.npy`); for MediaPipe landmarks also `width` and `height` in pixels, optionally `fps`; `landmarks` = `auto` (default), `mediapipe` or `prepared` |
 | GET | `/docs` | interactive OpenAPI page |
 
 ```bash
 curl -F "file=@processed/features/asd_1.npy" http://localhost:8000/api/predict
+curl -F "file=@processed/keypoints/asd_1.npy" -F width=1080 -F height=1920 http://localhost:8000/api/predict
 ```
 
 The response carries the fields of `result.json`, `selected_events.json`
 (`selection`) and `attribution.json` (`attribution`) described in
 `docs/inference.md`. It adds `skeleton`: the prepared positions, the validity
-mask and the limb speeds.
+mask and the limb speeds. `input_type` is `video`, `mediapipe` or
+`landmarks` (prepared). For MediaPipe input, `landmarks` records the frame
+size and rate given, the number of frames, and any frames cut.
 
 ## Settings (environment variables)
 
@@ -85,6 +100,9 @@ mask and the limb speeds.
 * The raw video of the same child (`video.avi`, 129 frames, 1080 × 1920,
   60 fps) scored from the video in the container also gives 0.158868. Pose
   extraction took about 28 s on CPU and the networks about 1.5 s.
+* The raw MediaPipe landmarks of the same child (`processed/keypoints/asd_1.npy`,
+  1080 × 1920) also give 0.158868, and `td_12` (716 × 1540) gives 0.142281,
+  the same as its prepared array.
 
 ## Differences from the research environment
 

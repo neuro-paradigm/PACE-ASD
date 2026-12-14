@@ -2,13 +2,24 @@
 PACE inference service (Docker image).
 
 Loads the 15 released ensemble members (models/release, 3 folds x 5 seeds)
-once at start-up and scores uploaded recordings: a video (MediaPipe Pose runs
-inside the container) or a stored landmark array (300, 33, 2) .npy.
+once at start-up and scores uploaded recordings, given as one of:
+
+  * a video: MediaPipe Pose runs inside the container;
+  * MediaPipe Pose landmarks (.npy, (frames, 33, 2+)): image-normalised x, y
+    as MediaPipe returns them, zero rows where no pose was found; extra
+    columns (z, visibility) are ignored. The frame width and height in pixels
+    are required, for the same pixel-unit conversion preprocessing applies;
+  * a prepared PACE array (.npy, (300, 33, 2)) from src/preprocess.py.
+
+An .npy is told apart by its content: prepared arrays are hip-centred, so the
+mid-hip point is at the origin in every frame with a pose.
 
 Endpoints
     GET  /api/health      service and model status
     GET  /api/models      the release manifest (one entry per ensemble member)
-    POST /api/predict     multipart upload, field "file" (.npy or a video)
+    POST /api/predict     multipart upload: "file" (video or .npy); for MediaPipe
+                          landmarks also "width" and "height" (pixels), and
+                          optionally "fps" and "landmarks" (auto | mediapipe | prepared)
     GET  /                the web page (static files)
 
 Uploads are written to a temporary file only for as long as scoring takes and
@@ -26,7 +37,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -44,6 +55,7 @@ os.environ.setdefault("GLOG_minloglevel", "2")
 
 import torch                                       # noqa: E402
 from inference_api import PACEPredictor            # noqa: E402
+from preprocess import normalise, pad_or_truncate   # noqa: E402
 from sequence import valid_mask                    # noqa: E402
 
 torch.set_num_threads(int(os.environ.get("PACE_TORCH_THREADS", os.cpu_count() or 1)))
@@ -108,8 +120,50 @@ def models():
             [{"file": Path(p).name} for p in PREDICTOR.paths]}
 
 
+def _is_prepared(arr: np.ndarray) -> bool:
+    """Prepared arrays are hip-centred: the mid-hip point is (0, 0) in every
+    frame with a pose. MediaPipe output is in image coordinates (about 0-1)."""
+    vm = valid_mask(arr)
+    if not vm.any():
+        return arr.shape[0] == 300
+    hip = (arr[vm, 23] + arr[vm, 24]) / 2.0
+    return float(np.abs(hip).max()) < 1e-3
+
+
+def _score_npy(tmp: str, name: str, landmarks: str, width, height, fps) -> dict:
+    try:
+        arr = np.load(tmp, allow_pickle=False)
+    except Exception as e:
+        raise HTTPException(422, f"could not read the array: {e}")
+    if arr.ndim != 3 or arr.shape[1] != 33 or arr.shape[2] < 2 or arr.shape[0] < 1:
+        raise HTTPException(422, f"expected landmarks of shape (frames, 33, 2), got {arr.shape}")
+    arr = np.nan_to_num(arr[..., :2].astype(np.float32))
+    kind = landmarks if landmarks in ("mediapipe", "prepared") else \
+        ("prepared" if _is_prepared(arr) else "mediapipe")
+    if kind == "prepared":
+        if arr.shape[0] != 300:
+            raise HTTPException(422, f"a prepared PACE array has 300 frames, got {arr.shape[0]}")
+        res = PREDICTOR.predict_array(arr, Path(name).stem, name)
+        res["input_type"] = "landmarks"
+        return res
+    if not width or not height or width <= 0 or height <= 0:
+        raise HTTPException(422, "MediaPipe landmarks are in image coordinates: give the frame "
+                                 "width and height in pixels of the video they came from")
+    positions = pad_or_truncate(normalise(arr, width, height))
+    meta = {"format": "mediapipe", "width": int(width), "height": int(height),
+            "fps": float(fps) if fps and fps > 0 else None, "frames": int(arr.shape[0]),
+            "frames_detected": int(valid_mask(arr).sum()),
+            "truncated_frames": max(0, int(arr.shape[0]) - 300)}
+    res = PREDICTOR.predict_array(positions, Path(name).stem, name)
+    res["input_type"] = "mediapipe"
+    res["landmarks"] = meta
+    return res
+
+
 @app.post("/api/predict")
-def predict(file: UploadFile = File(...)):
+def predict(file: UploadFile = File(...), landmarks: str = Form("auto"),
+            width: float | None = Form(None), height: float | None = Form(None),
+            fps: float | None = Form(None)):
     name = Path(file.filename or "upload").name
     ext = Path(name).suffix.lower()
     if ext != ".npy" and ext not in VIDEO_EXT:
@@ -127,16 +181,11 @@ def predict(file: UploadFile = File(...)):
         with LOCK:
             try:
                 if ext == ".npy":
-                    try:
-                        arr = np.load(tmp, allow_pickle=False).astype(np.float32)
-                    except Exception as e:
-                        raise HTTPException(422, f"could not read the array: {e}")
-                    if arr.shape != (300, 33, 2):
-                        raise HTTPException(422, f"expected a (300, 33, 2) landmark array, got {arr.shape}")
-                    res = PREDICTOR.predict_array(arr, Path(name).stem, name)
+                    res = _score_npy(tmp, name, landmarks.lower().strip(), width, height, fps)
                 else:
                     res = PREDICTOR.predict_video(tmp)
                     res["clip_id"], res["source"] = Path(name).stem, name
+                    res["input_type"] = "video"
             except HTTPException:
                 raise
             except Exception as e:
@@ -144,7 +193,6 @@ def predict(file: UploadFile = File(...)):
         seq = res.pop("_prepared")
         vm, speed = _kinematics(seq)
         res["checkpoints"] = MEMBER_NAMES
-        res["input_type"] = "landmarks" if ext == ".npy" else "video"
         res["upload_bytes"] = size
         res["total_seconds"] = round(time.perf_counter() - t0, 3)
         res["skeleton"] = {"positions": np.round(seq, 3).tolist(), "valid": vm.tolist(),

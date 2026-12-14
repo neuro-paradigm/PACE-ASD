@@ -14,7 +14,6 @@
     <div class="links">
       <a href="#analyze">Analyze</a>
       <a href="#how">How it works</a>
-      <a href="#limits">Limitations</a>
     </div>
     <button class="status" id="status" title="Change server">
       <span class="dot"></span><span id="status-text">Connecting…</span>
@@ -29,11 +28,6 @@
     <p class="lead">Upload a clip of a child walking towards the camera. PACE tracks the body and scores
       the movement with an ensemble of 15 neural networks, all running on your own machine.</p>
     <a class="cta" href="#analyze">Analyze a recording</a>
-    <ul class="facts">
-      <li><b>15</b><span>model ensemble</span></li>
-      <li><b>Local</b><span>runs in Docker</span></li>
-      <li><b>0</b><span>recordings stored</span></li>
-    </ul>
   </div>
 </header>
 
@@ -44,13 +38,28 @@
       <!-- upload -->
       <div id="v-upload">
         <h2>Analyze a recording</h2>
-        <p class="sub">A video (.mp4, .avi, .mov, .mkv) or a landmark array (.npy).</p>
+        <p class="sub">A video (.mp4, .avi, .mov, .mkv) or MediaPipe Pose landmarks (.npy).</p>
         <label class="drop" id="drop">
           <input type="file" id="file" accept=".npy,video/*,.avi,.mkv" hidden>
           <span class="drop-icon" aria-hidden="true">↑</span>
           <span class="drop-main" id="drop-main">Drop a file here or <u>browse</u></span>
           <span class="drop-sub" id="drop-sub">The file is deleted from the server after scoring.</span>
         </label>
+        <div class="npy-opts hidden" id="npy-opts">
+          <label class="opt">Landmark format
+            <select id="lm-kind">
+              <option value="auto">Detect automatically</option>
+              <option value="mediapipe">MediaPipe Pose (x, y from 0 to 1)</option>
+              <option value="prepared">Prepared PACE array (300 × 33 × 2)</option>
+            </select>
+          </label>
+          <div class="opt-row" id="lm-size">
+            <label class="opt">Frame width (px)<input id="lm-w" type="number" min="1" step="1" placeholder="e.g. 1080"></label>
+            <label class="opt">Frame height (px)<input id="lm-h" type="number" min="1" step="1" placeholder="e.g. 1920"></label>
+            <label class="opt">Frame rate (fps)<input id="lm-fps" type="number" min="1" step="any" placeholder="optional"></label>
+          </div>
+          <p class="opt-hint" id="lm-hint">MediaPipe landmarks are in image coordinates, so give the size of the video they came from.</p>
+        </div>
         <button class="btn" id="run" disabled>Analyze</button>
       </div>
 
@@ -116,7 +125,6 @@
         </div>
       </div>
     </div>
-    <p class="fine">Research use only. The score is not a diagnosis, screening result or measure of severity.</p>
   </div>
 </section>
 
@@ -124,23 +132,13 @@
   <div class="wrap">
     <h2 class="center">How it works</h2>
     <div class="steps">
-      <div class="step"><span>1</span><h3>Upload</h3><p>Send a short video of the child walking towards a fixed camera.</p></div>
+      <div class="step"><span>1</span><h3>Upload</h3><p>Send a short video of the child walking towards a fixed camera, or its MediaPipe landmarks.</p></div>
       <div class="step"><span>2</span><h3>Track</h3><p>MediaPipe Pose finds 33 body landmarks in every frame.</p></div>
       <div class="step"><span>3</span><h3>Score</h3><p>15 networks score the movement; their calibrated mean is reported.</p></div>
     </div>
   </div>
 </section>
 
-<section class="section" id="limits">
-  <div class="wrap narrow">
-    <h2>Limitations</h2>
-    <ul class="limits">
-      <li>Trained on 95 children from a single public dataset of children walking towards a camera. Recordings made differently are outside what the models have seen.</li>
-      <li>In that dataset the video frame format differed between groups, so part of what the models learned may reflect the recording rather than the movement.</li>
-      <li>Not a medical device. Not validated for diagnosis or screening. Do not use it to make decisions about an individual.</li>
-    </ul>
-  </div>
-</section>
 
 <footer class="footer">
   <div class="wrap">PACE 1.2.0 · Apache-2.0 · Research software, not a medical device</div>
