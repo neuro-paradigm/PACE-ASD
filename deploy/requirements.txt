@@ -1,0 +1,9 @@
+# PACE inference image: runtime dependencies only (CPU).
+# torch is installed separately from the PyTorch CPU index (see Dockerfile).
+mediapipe==0.10.15        # 0.10.14 (used for the reported results) is no longer on PyPI for Linux
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+pyyaml==6.0.1
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.20

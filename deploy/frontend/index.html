@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PACE · Movement Analysis Console</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">PACE</div>
+    <div>
+      <div class="brand-title">Movement Analysis Console</div>
+      <div class="brand-sub">Whole-body movement from short walking videos · 15-model ensemble</div>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <button class="conn" id="conn" title="Analysis server connection — click to change">
+    <span class="dot"></span><span id="conn-text">Connecting…</span>
+  </button>
+  <button class="icon-btn" id="theme-btn" title="Switch light/dark">Theme</button>
+</header>
+
+<div class="ruo" role="note">
+  <strong>Research use only.</strong>
+  <span>Not a medical device. The score is the output of research models trained on one cohort of children
+  walking towards a camera; it is not a diagnosis, screening result or measure of severity and must not be
+  used to make decisions about an individual.</span>
+</div>
+
+<main class="layout">
+  <aside class="sidebar">
+    <section class="card" aria-labelledby="intake-h">
+      <div class="card-head"><h2 id="intake-h">New assessment</h2></div>
+      <form id="intake" autocomplete="off">
+        <div class="form-grid">
+          <div class="field span2">
+            <label for="f-case">Case / study ID</label>
+            <input id="f-case" placeholder="e.g. PACE-0042">
+          </div>
+          <div class="field">
+            <label for="f-age">Age (years)</label>
+            <input id="f-age" type="number" min="0" max="25" step="0.1">
+          </div>
+          <div class="field">
+            <label for="f-sex">Sex</label>
+            <select id="f-sex"><option value="">—</option><option>Female</option><option>Male</option><option>Other / not recorded</option></select>
+          </div>
+          <div class="field">
+            <label for="f-date">Recording date</label>
+            <input id="f-date" type="date">
+          </div>
+          <div class="field">
+            <label for="f-assessor">Assessor</label>
+            <input id="f-assessor" placeholder="Initials">
+          </div>
+          <div class="field span2">
+            <label for="f-notes">Notes</label>
+            <textarea id="f-notes" placeholder="Recording conditions, footwear, camera position…"></textarea>
+          </div>
+        </div>
+        <div class="privacy"><span aria-hidden="true">🔒</span>
+          <span>Case details stay in this browser tab. Only the recording is sent to the analysis server,
+          which deletes it after scoring.</span></div>
+
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a recording">
+          <div class="big">Drop a walking video or landmark array</div>
+          <div class="hint">.mp4 .avi .mov .mkv · or a (300, 33, 2) .npy from preprocessing</div>
+          <input type="file" id="file" accept=".npy,video/*,.avi,.mkv" hidden>
+        </div>
+        <div id="file-chip" class="file-chip hidden">
+          <span aria-hidden="true">🎞</span>
+          <div><div class="fname" id="file-name"></div><div class="small muted" id="file-size"></div></div>
+          <button type="button" class="x" id="file-clear" title="Remove file">×</button>
+        </div>
+        <video id="preview" class="preview-video hidden" controls muted playsinline></video>
+        <button type="submit" class="btn primary" id="run" disabled>Run analysis</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="wl-h">
+      <div class="card-head"><h2 id="wl-h">Session worklist</h2>
+        <button class="icon-btn" id="wl-clear" title="Remove all cases from this tab">Clear</button></div>
+      <ul class="worklist" id="worklist"></ul>
+      <div class="empty-note" id="wl-empty">No assessments yet in this session.</div>
+    </section>
+  </aside>
+
+  <section id="content">
+    <!-- empty -->
+    <div class="card state" id="st-empty">
+      <div>
+        <h1>No assessment selected</h1>
+        <p class="ill">Enter the case details, add a recording of the child walking towards the camera, and run the
+        analysis. The server extracts the body landmarks, scores the recording with all 15 ensemble members
+        and returns the score together with recording-quality checks and what the models attended to.</p>
+      </div>
+    </div>
+
+    <!-- running -->
+    <div class="card state hidden" id="st-run">
+      <div>
+        <div class="spinner"></div>
+        <h1 id="run-title">Analyzing recording…</h1>
+        <div class="muted small" id="run-sub"></div>
+        <div class="progress"><div id="run-bar"></div></div>
+        <ol class="steps" id="run-steps">
+          <li data-k="upload"><span class="b"></span>Upload recording</li>
+          <li data-k="pose"><span class="b"></span>Extract body landmarks (MediaPipe Pose)</li>
+          <li data-k="score"><span class="b"></span>Score with 15 ensemble members</li>
+          <li data-k="report"><span class="b"></span>Assemble report</li>
+        </ol>
+      </div>
+    </div>
+
+    <!-- error -->
+    <div class="card state hidden" id="st-err">
+      <div><h1>Analysis could not be completed</h1><p class="alert" id="err-msg"></p>
+        <button class="btn ghost" id="err-back">Back</button></div>
+    </div>
+
+    <!-- result -->
+    <div class="result hidden" id="st-res">
+      <div class="print-only">
+        <h1 style="font-size:18px">PACE movement analysis — research report</h1>
+        <p class="small">Printed <span id="print-date"></span>. Research use only; not a diagnostic result.</p>
+      </div>
+
+      <div class="card case-head">
+        <div>
+          <div class="small muted">Case</div>
+          <div class="cid" id="r-case"></div>
+        </div>
+        <div class="case-meta" id="r-meta"></div>
+        <div class="case-actions">
+          <button class="btn ghost" id="btn-json">Export JSON</button>
+          <button class="btn ghost" id="btn-print">Print report</button>
+        </div>
+      </div>
+
+      <div class="grid3">
+        <section class="card" aria-labelledby="score-h">
+          <div class="card-head"><h2 id="score-h">Ensemble model score</h2><span id="r-chip"></span></div>
+          <div class="hero"><span class="val num" id="r-score"></span><span class="unit">calibrated, 0 – 1</span></div>
+          <div class="scale" id="r-scale"></div>
+          <dl class="kv">
+            <dt>Spread across members (SD)</dt><dd class="num" id="r-sd"></dd>
+            <dt>Range across members</dt><dd class="num" id="r-range"></dd>
+            <dt>Members on the same side of threshold</dt><dd class="num" id="r-agree"></dd>
+            <dt>Model threshold</dt><dd class="num" id="r-thr"></dd>
+          </dl>
+          <p class="explain">Higher scores mean the movement pattern resembles the autistic group of the training
+            cohort more than the typically developing group. The grey band marks the range of the 15 members.</p>
+        </section>
+
+        <section class="card" aria-labelledby="mem-h">
+          <div class="card-head"><h2 id="mem-h">Agreement of the 15 members</h2></div>
+          <svg class="chart" id="c-members" role="img" aria-label="Score of each ensemble member"></svg>
+          <div class="legend" id="mem-legend"></div>
+          <p class="explain">Each dot is one network (3 training folds × 5 seeds). Members that disagree with each
+            other indicate a recording the ensemble finds ambiguous.</p>
+        </section>
+
+        <section class="card" aria-labelledby="q-h">
+          <div class="card-head"><h2 id="q-h">Recording quality</h2></div>
+          <dl class="kv" id="r-quality" style="margin-top:0"></dl>
+          <div class="subhead"><h3>Checks</h3></div>
+          <ul class="flags" id="r-flags"></ul>
+        </section>
+      </div>
+
+      <div class="grid2">
+        <section class="card" aria-labelledby="rp-h">
+          <div class="card-head"><h2 id="rp-h">Movement replay &amp; selected segments</h2>
+            <span class="small muted" id="rp-info"></span></div>
+          <div class="replay-wrap">
+            <div class="canvas-box">
+              <canvas id="skel"></canvas>
+              <div class="overlay num" id="rp-frame"></div>
+              <div class="badge" id="rp-badge"></div>
+            </div>
+            <div class="controls no-print">
+              <button class="btn ghost" id="rp-play" style="padding:5px 12px">Play</button>
+              <input type="range" id="rp-scrub" min="0" max="299" value="0" aria-label="Frame">
+              <select id="rp-speed" aria-label="Playback speed">
+                <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+              </select>
+            </div>
+            <svg class="chart" id="c-select" role="img" aria-label="Fraction of members selecting each block"></svg>
+            <div class="legend">
+              <span><i class="sq" style="background:var(--s1)"></i>fraction of members selecting the 15-frame block</span>
+              <span><i class="sq" style="background:var(--grid)"></i>no pose detected</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="at-h">
+          <div class="card-head"><h2 id="at-h">What the models were sensitive to</h2></div>
+          <div class="attr-grid">
+            <svg id="c-body" viewBox="0 0 150 240" role="img" aria-label="Landmark sensitivity on a body figure"></svg>
+            <div>
+              <h3>Body region (velocity &amp; acceleration)</h3>
+              <div class="bars subhead" id="r-regions"></div>
+              <h3>Signal type</h3>
+              <div class="bars subhead" id="r-streams"></div>
+            </div>
+          </div>
+          <div class="legend"><span><i style="background:var(--seq-0)"></i>low</span>
+            <span><i style="background:var(--seq-2)"></i></span><span><i style="background:var(--seq-4)"></i>high sensitivity</span></div>
+          <p class="explain">Gradient × input averaged over the 15 members: where the networks' output was sensitive
+            for this recording. It describes the models, not a measured movement abnormality.</p>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="sp-h">
+        <div class="card-head"><h2 id="sp-h">Limb speed over the recording</h2>
+          <span class="small muted">shoulder widths per 0.1 s · shaded = segments chosen by most members</span></div>
+        <div class="grid2" style="grid-template-columns:1fr 1fr">
+          <div><h3>Wrists</h3><svg class="chart" id="c-wrist" role="img" aria-label="Wrist speed"></svg></div>
+          <div><h3>Ankles</h3><svg class="chart" id="c-ankle" role="img" aria-label="Ankle speed"></svg></div>
+        </div>
+        <div class="legend"><span><i class="line" style="background:var(--s1)"></i>left</span>
+          <span><i class="line" style="background:var(--s2)"></i>right</span></div>
+      </section>
+
+      <section class="card" aria-labelledby="lim-h">
+        <div class="card-head"><h2 id="lim-h">Interpretation and limitations</h2></div>
+        <ul class="limits">
+          <li>The models were trained on 95 children from one public dataset of children walking towards a camera.
+            Recordings made differently (camera angle, distance, cropping, frame rate, setting) are outside what they have seen.</li>
+          <li>In the training cohort the video frame format differed between groups; part of what the models learned
+            may reflect recording properties rather than movement.</li>
+          <li>The score is not a probability that this child is autistic, has not been validated for screening or
+            diagnosis, and does not measure severity.</li>
+          <li>Selected segments and sensitivity maps describe the networks; they are not clinical observations.</li>
+        </ul>
+        <details class="members no-print" style="margin-top:12px">
+          <summary>Per-member outputs</summary>
+          <table class="tbl" id="r-members"></table>
+        </details>
+      </section>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2 style="margin-bottom:10px">Analysis server</h2>
+  <div class="field">
+    <label for="api-url">Server URL (the PACE inference container)</label>
+    <input id="api-url" placeholder="http://localhost:8000">
+  </div>
+  <p class="small muted" id="dlg-status"></p>
+  <div class="row">
+    <button class="btn ghost" id="dlg-cancel">Cancel</button>
+    <button class="btn ghost" id="dlg-test">Test</button>
+    <button class="btn ghost" id="dlg-save" style="background:var(--brand);color:var(--brand-ink)">Save</button>
+  </div>
+</dialog>
+
+<div class="tooltip hidden" id="tip"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# docker compose -f deploy/docker-compose.yml up --build
+services:
+  pace-inference:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: pace-inference:1.2.0
+    ports:
+      - "8000:8000"
+    environment:
+      PACE_CORS_ORIGINS: "*"        # restrict to the dashboard's origin when served elsewhere
+      PACE_MAX_UPLOAD_MB: "300"
+    restart: unless-stopped

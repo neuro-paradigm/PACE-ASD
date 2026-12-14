@@ -1,0 +1,14 @@
+# Build context is the repository root; send only what the image needs.
+*
+!deploy/requirements.txt
+!deploy/server/
+!deploy/frontend/
+!src/inference_api.py
+!src/model.py
+!src/calibration.py
+!src/sequence.py
+!src/attribution.py
+!src/preprocess.py
+!models/release/manifest.json
+!models/release/*.pt
+**/__pycache__
