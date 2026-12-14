@@ -46,19 +46,35 @@
           <span class="drop-sub" id="drop-sub">The file is deleted from the server after scoring.</span>
         </label>
         <div class="npy-opts hidden" id="npy-opts">
+          <p class="npy-info" id="npy-info"></p>
           <label class="opt">Landmark format
             <select id="lm-kind">
               <option value="auto">Detect automatically</option>
-              <option value="mediapipe">MediaPipe Pose (x, y from 0 to 1)</option>
-              <option value="prepared">Prepared PACE array (300 × 33 × 2)</option>
+              <option value="mediapipe">MediaPipe Pose image landmarks (x, y from 0 to 1)</option>
+              <option value="prepared">Hip-centred (MediaPipe world landmarks or a prepared PACE array)</option>
             </select>
           </label>
           <div class="opt-row" id="lm-size">
-            <label class="opt">Frame width (px)<input id="lm-w" type="number" min="1" step="1" placeholder="e.g. 1080"></label>
-            <label class="opt">Frame height (px)<input id="lm-h" type="number" min="1" step="1" placeholder="e.g. 1920"></label>
-            <label class="opt">Frame rate (fps)<input id="lm-fps" type="number" min="1" step="any" placeholder="optional"></label>
+            <label class="opt">Video frame size
+              <select id="lm-preset">
+                <option value="">Enter below</option>
+                <option value="1920x1080">1920 × 1080 landscape</option>
+                <option value="1280x720">1280 × 720 landscape</option>
+                <option value="640x480">640 × 480 webcam</option>
+                <option value="1080x1920">1080 × 1920 portrait</option>
+                <option value="720x1280">720 × 1280 portrait</option>
+              </select>
+            </label>
+            <label class="opt">Width (px)<input id="lm-w" type="number" min="1" step="1" placeholder="e.g. 1920"></label>
+            <label class="opt">Height (px)<input id="lm-h" type="number" min="1" step="1" placeholder="e.g. 1080"></label>
           </div>
-          <p class="opt-hint" id="lm-hint">MediaPipe landmarks are in image coordinates, so give the size of the video they came from.</p>
+          <div class="opt-row">
+            <label class="opt">Frame rate (fps)<input id="lm-fps" type="number" min="1" step="any" placeholder="e.g. 30"></label>
+            <label class="opt">Start at frame<input id="lm-start" type="number" min="0" step="1" placeholder="first pose"></label>
+            <label class="opt check" id="lm-match-wrap"><span>Training frame rate</span>
+              <span class="check-row"><input type="checkbox" id="lm-match" checked> resample to 60 fps</span></label>
+          </div>
+          <p class="opt-hint" id="lm-hint"></p>
         </div>
         <button class="btn" id="run" disabled>Analyze</button>
       </div>
@@ -121,6 +137,7 @@
 
         <div class="actions">
           <button class="btn ghost" id="res-json">Download details (JSON)</button>
+          <button class="btn ghost hidden" id="res-part">Analyze another part</button>
           <button class="btn" data-reset>Analyze another</button>
         </div>
       </div>

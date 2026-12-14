@@ -140,3 +140,9 @@ a { color: inherit; }
 .opt-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .opt-hint { margin: 0; font-size: 13px; color: var(--ink-3); }
 @media (max-width: 600px) { .opt-row { grid-template-columns: 1fr 1fr; } }
+.npy-info { margin: 0; font-size: 14px; color: var(--ink); background: var(--bg-alt); border-radius: 10px; padding: 10px 12px; }
+.npy-info b { font-weight: 600; }
+.npy-info.bad { background: #fdeaea; color: #a32021; }
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ink); font-size: 14px; }
+.check-row input { width: 18px; height: 18px; accent-color: var(--brand-2); }
+.opt-hint.warn { color: #7a5300; background: #fff5dc; padding: 10px 12px; border-radius: 10px; }

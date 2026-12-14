@@ -40,22 +40,96 @@ drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); setFile(e.dataTransfer.files[0]); };
 
 const isNpy = (f) => !!f && f.name.toLowerCase().endsWith(".npy");
-["lm-kind", "lm-w", "lm-h"].forEach((id) => ($(id).oninput = () => { syncNpyOpts(); updateButton(); }));
-function syncNpyOpts() {
-  $("npy-opts").classList.toggle("hidden", !isNpy(file));
-  const prepared = $("lm-kind").value === "prepared";
-  $("lm-size").classList.toggle("hidden", prepared);
-  $("lm-hint").textContent = prepared
-    ? "A (300, 33, 2) array made by src/preprocess.py: hip-centred and scaled by shoulder width."
-    : $("lm-kind").value === "auto"
-      ? "Prepared PACE arrays are recognised automatically. For MediaPipe landmarks, give the size of the video they came from."
-      : "MediaPipe landmarks are in image coordinates, so give the size of the video they came from.";
+const TRAIN_FPS = 60, WINDOW = 300;
+const FLAT = { 66: 2, 99: 3, 132: 4, 258: 4, 1662: 4 };
+let npyInfo = null;
+
+/* Read a .npy in the browser: its shape, and for float arrays whether the
+ * landmarks are image coordinates (0-1) or centred on the hips. */
+async function inspectNpy(f) {
+  const buf = await f.arrayBuffer(), u8 = new Uint8Array(buf);
+  if (u8[0] !== 0x93 || String.fromCharCode(...u8.slice(1, 6)) !== "NUMPY") return { error: "This is not a NumPy .npy file." };
+  const major = u8[6], dv = new DataView(buf);
+  const hoff = major === 1 ? 10 : 12, hlen = major === 1 ? dv.getUint16(8, true) : dv.getUint32(8, true);
+  const header = new TextDecoder().decode(u8.slice(hoff, hoff + hlen));
+  const descr = (/'descr':\s*'([^']+)'/.exec(header) || [])[1];
+  const fortran = /'fortran_order':\s*True/.test(header);
+  const shape = ((/'shape':\s*\(([^)]*)\)/.exec(header) || [])[1] || "").split(",").map((v) => v.trim()).filter(Boolean).map(Number);
+  const info = { shape };
+  let T, k, stride, transposed = false;
+  if (shape.length === 3 && shape[1] === 33 && shape[2] >= 2) { [T, , k] = shape; stride = 33 * k; info.layout = `${T} × 33 × ${k}`; }
+  else if (shape.length === 2 && FLAT[shape[1]]) {
+    T = shape[0]; k = FLAT[shape[1]]; stride = shape[1];
+    info.layout = `${T} × ${shape[1]}${shape[1] > 132 ? " (MediaPipe Holistic; pose part used)" : ` (33 landmarks × ${k})`}`;
+  } else if (shape.length === 3 && shape[0] === 33 && shape[2] >= 2) { T = shape[1]; k = shape[2]; transposed = true; info.layout = `33 × ${T} × ${k} (transposed)`; }
+  else return { ...info, error: `Unrecognised shape (${shape.join(", ")}). Expected (frames, 33, 2–4), (frames, 66/99/132) or a Holistic vector (frames, 258/1662).` };
+  info.frames = T;
+  const Typed = descr === "<f4" ? Float32Array : descr === "<f8" ? Float64Array : null;
+  if (!Typed || fortran || transposed) return info;        // the server works it out
+  const data = new Typed(buf.slice(hoff + hlen));
+  const at = (t, j, c) => data[t * stride + j * k + c];
+  const hip = [], sh = [];
+  let detected = 0;
+  for (let t = 0; t < T; t++) {
+    let any = false;
+    for (let j = 0; j < 33 && !any; j++) { const x = at(t, j, 0), y = at(t, j, 1); if (Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) + Math.abs(y) > 1e-4) any = true; }
+    if (!any || !Number.isFinite(at(t, 23, 0))) continue;
+    detected++;
+    hip.push(Math.hypot((at(t, 23, 0) + at(t, 24, 0)) / 2, (at(t, 23, 1) + at(t, 24, 1)) / 2));
+    sh.push(Math.hypot(at(t, 11, 0) - at(t, 12, 0), at(t, 11, 1) - at(t, 12, 1)));
+  }
+  const med = (a) => { const b = a.slice().sort((p, q) => p - q); return b[b.length >> 1]; };
+  info.detected = detected;
+  if (detected) info.kind = med(hip) < 0.05 ? (Math.abs(med(sh) - 1) < 1e-3 ? "prepared" : "world") : "image";
+  return info;
 }
 
-function setFile(f) {
+const KIND_LABEL = { image: "MediaPipe image landmarks (x, y from 0 to 1)", world: "MediaPipe world landmarks (centred on the hips)",
+  prepared: "a prepared PACE array (hip-centred, shoulder-scaled)" };
+
+$("lm-preset").onchange = () => {
+  const [w, h] = $("lm-preset").value.split("x");
+  if (w) { $("lm-w").value = w; $("lm-h").value = h; }
+  syncNpyOpts(); updateButton();
+};
+["lm-kind", "lm-w", "lm-h", "lm-fps", "lm-start", "lm-match"].forEach((id) =>
+  ($(id).oninput = $(id).onchange = () => { if (id === "lm-w" || id === "lm-h") $("lm-preset").value = ""; syncNpyOpts(); updateButton(); }));
+
+function syncNpyOpts() {
+  $("npy-opts").classList.toggle("hidden", !isNpy(file));
+  if (!isNpy(file)) return;
+  const kind = $("lm-kind").value, info = npyInfo || {};
+  const image = kind === "mediapipe" || (kind === "auto" && info.kind !== "world" && info.kind !== "prepared");
+  $("lm-size").classList.toggle("hidden", !image);
+  const fps = +$("lm-fps").value;
+  $("lm-match-wrap").classList.toggle("hidden", !(fps > 0 && Math.abs(fps - TRAIN_FPS) / TRAIN_FPS > 0.02));
+
+  const el = $("npy-info");
+  el.className = "npy-info" + (info.error ? " bad" : "");
+  el.innerHTML = info.error ? "" : info.frames == null ? "Reading the file…" : "";
+  if (info.error) el.textContent = info.error;
+  else if (info.frames != null) {
+    const parts = [`<b>${info.frames.toLocaleString()} frames</b>`, info.layout];
+    if (fps > 0) parts.push(`${(info.frames / fps).toFixed(1)} s at ${fps} fps`);
+    if (info.detected != null) parts.push(`pose in ${info.detected.toLocaleString()}`);
+    el.innerHTML = parts.join(" · ") + (info.kind ? `<br>Looks like ${KIND_LABEL[info.kind]}.` : "");
+  }
+
+  const hint = $("lm-hint"), resample = fps > 0 && $("lm-match").checked && Math.abs(fps - TRAIN_FPS) / TRAIN_FPS > 0.02;
+  const winIn = resample ? Math.round(WINDOW * fps / TRAIN_FPS) : WINDOW;     // input frames the models see
+  const long = info.frames > winIn;
+  hint.classList.toggle("warn", !!long);
+  hint.textContent = long
+    ? `The models see ${WINDOW} frames at a time (${(WINDOW / TRAIN_FPS).toFixed(0)} s at the training frame rate; training clips were about 2 s). ` +
+      `This recording has ${info.frames.toLocaleString()} frames, so ${winIn.toLocaleString()} of them are analyzed, starting at the first frame with a pose unless you set a start frame. Pick the part where the child walks towards the camera.`
+    : image ? "Give the size of the video the landmarks came from: preprocessing converts them to pixels before centring and scaling."
+      : "Hip-centred landmarks need no frame size. The frame rate lets the recording be matched to the 60 fps of the training videos.";
+}
+
+async function setFile(f) {
   file = f || null;
+  npyInfo = null;
   drop.classList.toggle("has", !!file);
-  syncNpyOpts();
   if (file) {
     const mb = file.size / 1e6;
     $("drop-main").textContent = file.name;
@@ -65,12 +139,24 @@ function setFile(f) {
     $("drop-sub").textContent = "The file is deleted from the server after scoring.";
     $("file").value = "";
   }
-  updateButton();
+  syncNpyOpts(); updateButton();
+  if (isNpy(file)) {
+    const mine = file;
+    let info;
+    try { info = await inspectNpy(mine); } catch (e) { info = { error: `Could not read the file: ${e.message}` }; }
+    if (file !== mine) return;
+    npyInfo = info;
+    $("lm-kind").value = info.kind === "image" ? "mediapipe" : info.kind ? "prepared" : "auto";
+    syncNpyOpts(); updateButton();
+  }
 }
 function updateButton() {
-  const needSize = isNpy(file) && $("lm-kind").value === "mediapipe" && !($("lm-w").value > 0 && $("lm-h").value > 0);
-  $("run").disabled = !file || !online || needSize;
-  $("run").textContent = online ? "Analyze" : "Server offline";
+  const npy = isNpy(file), kind = $("lm-kind").value;
+  const image = kind === "mediapipe" || (kind === "auto" && npyInfo && npyInfo.kind === "image");
+  const needSize = npy && image && !($("lm-w").value > 0 && $("lm-h").value > 0);
+  const bad = npy && npyInfo && npyInfo.error;
+  $("run").disabled = !file || !online || needSize || !!bad;
+  $("run").textContent = !online ? "Server offline" : needSize ? "Enter the video frame size" : "Analyze";
 }
 
 // ── views ──────────────────────────────────────────────────────────────────
@@ -92,8 +178,11 @@ $("run").onclick = () => {
   fd.append("file", file, name);
   if (!isVideo) {
     fd.append("landmarks", $("lm-kind").value);
-    for (const [k, id] of [["width", "lm-w"], ["height", "lm-h"], ["fps", "lm-fps"]])
-      if ($(id).value > 0 && !($("lm-kind").value === "prepared")) fd.append(k, $(id).value);
+    if ($("lm-kind").value !== "prepared")
+      for (const [k, id] of [["width", "lm-w"], ["height", "lm-h"]]) if ($(id).value > 0) fd.append(k, $(id).value);
+    if ($("lm-fps").value > 0) fd.append("fps", $("lm-fps").value);
+    if ($("lm-start").value !== "" && $("lm-start").value >= 0) fd.append("start", Math.floor($("lm-start").value));
+    fd.append("match_fps", $("lm-match").checked ? "true" : "false");
   }
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `${api()}/api/predict`);
@@ -108,6 +197,23 @@ $("run").onclick = () => {
   xhr.onerror = () => { clearInterval(tick); showError(`Could not reach the PACE server at ${api()}.`); };
   xhr.send(fd);
 };
+
+$("res-part").onclick = () => {
+  stopReplay(); view("v-upload");
+  $("analyze").scrollIntoView({ behavior: "smooth" });
+  setTimeout(() => $("lm-start").focus({ preventScroll: true }), 400);
+};
+
+function partAnalyzed(r) {
+  const lm = r.landmarks, v = r.video;
+  if (lm) {
+    const toIn = lm.resampled ? lm.fps / lm.analysis_fps : 1;
+    const a = lm.window_start_frame, b = a + Math.round(lm.window_frames * toIn) - 1;
+    return lm.frames_outside_window > 0 ? `${a}–${b} of ${lm.frames.toLocaleString()}` : "whole recording";
+  }
+  if (v) return v.truncated_frames > 0 ? `0–299 of ${v.frames_read}` : "whole recording";
+  return "whole array";
+}
 
 function showError(msg) { $("err-msg").textContent = msg; view("v-err"); }
 
@@ -134,10 +240,11 @@ function showResult(r, name) {
     ["Spread across models", `± ${fmt(r.probability_sd)}`],
     ["Frames with body tracked", `${r.n_detected_frames} of 300`],
     ["Frames discarded", r.n_frames_rejected_implausible],
-    ["Input", v ? `Video · ${v.width}×${v.height}` : lm ? `MediaPipe · ${lm.width}×${lm.height}` : "Prepared array"],
-    ["Frame rate", v ? `${fmt(v.fps, 0)} fps` : lm && lm.fps ? `${fmt(lm.fps, 0)} fps` : "—"],
+    ["Input", v ? `Video · ${v.width}×${v.height}` : !lm ? "Prepared array" : lm.format === "mediapipe" ? `MediaPipe · ${lm.width}×${lm.height}`
+      : lm.format === "hip_centred" ? "World landmarks" : "Prepared array"],
+    ["Frame rate", v ? `${fmt(v.fps, 0)} fps` : lm && lm.fps ? (lm.resampled ? `${fmt(lm.fps, 0)} → ${fmt(lm.analysis_fps, 0)} fps` : `${fmt(lm.fps, 0)} fps`) : "—"],
+    ["Frames analyzed", partAnalyzed(r)],
     ["Processing time", `${fmt(r.total_seconds, 1)} s`],
-    ["Score range", `${fmt(Math.min(...probs))} – ${fmt(Math.max(...probs))}`],
   ];
   $("res-details").innerHTML = "";
   for (const [k, val] of rows) {
@@ -150,8 +257,10 @@ function showResult(r, name) {
   const notes = [];
   if (r.n_detected_frames < 30) notes.push("Very little of the recording was tracked. Re-record with the whole body in view.");
   else if (r.n_detected_frames < 90) notes.push("Only a short stretch of walking was tracked, so the score is less certain.");
-  const cut = (v || lm || {}).truncated_frames;
-  if (cut > 0) notes.push(`Only the first 300 frames were analyzed (${cut} frames ignored).`);
+  if (v && v.truncated_frames > 0) notes.push(`Only the first 300 frames were analyzed (${v.truncated_frames} frames ignored).`);
+  if (lm && lm.frames_outside_window > 0) notes.push(`Only frames ${partAnalyzed(r)} were analyzed (${fmt(lm.window_seconds, 1)} s of ` +
+    `${lm.duration_seconds ? fmt(lm.duration_seconds, 1) + " s" : "the recording"}). To score another part, choose Analyze another part and set a start frame.`);
+  $("res-part").classList.toggle("hidden", !(lm && lm.frames_outside_window > 0));
   if (agree < Math.ceil(n * 0.75)) notes.push(`The models disagree (${agree} of ${n} on the same side of the threshold).`);
   $("res-notes").innerHTML = "";
   for (const t of notes) { const li = document.createElement("li"); li.textContent = t; $("res-notes").appendChild(li); }
@@ -206,7 +315,11 @@ function renderReplay(r) {
   if (sel) for (const b of sel.blocks) blockFrac[b.block] = b.selected_by_fraction_of_models;
   rp = { r, sk, frame: validIdx[0] || 0, playing: false, raf: 0, last: 0, lastValid, L, blockFrac, bounds,
     nM: r.member_probabilities.length, span: Math.min(T, Math.ceil((lastValid + 1) / L) * L),
-    fps: (r.video && r.video.fps > 1 && r.video.fps) || (r.landmarks && r.landmarks.fps > 1 && r.landmarks.fps) || 30 };
+    fps: (r.landmarks && r.landmarks.analysis_fps) || (r.video && r.video.fps > 1 && r.video.fps) || 30,
+    // analysis frame -> input frame: window start, onset shift and resampling
+    offset: ((r.landmarks && r.landmarks.window_start_analysis_frame) || 0) + r.onset_frame,
+    toIn: r.landmarks && r.landmarks.resampled ? r.landmarks.fps / r.landmarks.analysis_fps : 1 };
+  rp.inFrame = (f) => Math.round((rp.offset + f) * rp.toIn);
 
   const scrub = $("rp-scrub");
   scrub.max = lastValid; scrub.value = rp.frame;
@@ -252,7 +365,7 @@ function drawFrame() {
     ctx.fillStyle = COL.centre; ctx.font = "13px system-ui"; ctx.textAlign = "center";
     ctx.fillText("No pose detected in this frame", W / 2, H / 2);
   }
-  $("rp-frame").textContent = `frame ${f + rp.r.onset_frame} · ${(f / rp.fps).toFixed(2)} s`;
+  $("rp-frame").textContent = `frame ${rp.inFrame(f)} · ${((rp.offset + f) / rp.fps).toFixed(2)} s`;
   const frac = rp.blockFrac[Math.floor(f / rp.L)] || 0;
   $("rp-badge").innerHTML = frac > 0
     ? `<span class="sel${frac >= 0.5 ? "" : " weak"}">Selected by ${Math.round(frac * rp.nM)}/${rp.nM} models</span>` : "";
@@ -282,7 +395,7 @@ function renderSelection() {
     svg.appendChild(svgEl("text", { x: Lm - 6, y: y(t) + 4, "text-anchor": "end" })).textContent = t;
   }
   for (let fr = 0; fr <= span; fr += span > 200 ? 60 : 30)
-    svg.appendChild(svgEl("text", { x: x(fr), y: H - 5, "text-anchor": "middle" })).textContent = fr + r.onset_frame;
+    svg.appendChild(svgEl("text", { x: x(fr), y: H - 5, "text-anchor": "middle" })).textContent = rp.inFrame(fr);
   if (sel) {
     const Lb = sel.block_size, bw = Math.max(2, (Lb / span) * pw - 3);
     for (const b of sel.blocks) {
@@ -293,7 +406,7 @@ function renderSelection() {
       else svg.appendChild(svgEl("rect", { x: bx, y: y(0) - 2, width: bw, height: 2, fill: COL.axis }));
       const hit = svg.appendChild(svgEl("rect", { x: bx - 1, y: Tp, width: bw + 3, height: H - Tp - B, fill: "transparent", style: "cursor:pointer" }));
       hit.appendChild(svgEl("title")).textContent =
-        `Frames ${b.input_frames[0]}–${b.input_frames[1]}: selected by ${Math.round(f * rp.nM)} of ${rp.nM} models`;
+        `Frames ${rp.inFrame(b.block * Lb)}–${rp.inFrame(b.block * Lb + Lb - 1)}: selected by ${Math.round(f * rp.nM)} of ${rp.nM} models`;
       hit.onclick = () => { rp.frame = Math.min(rp.lastValid, b.block * Lb); $("rp-scrub").value = rp.frame; drawFrame(); };
     }
   }
