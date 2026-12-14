@@ -47,20 +47,43 @@ upload card and how it works. Drop one of the following and press **Analyze**:
 When a `.npy` is chosen, the page reads it in the browser and shows its
 frames, layout and kind, and picks the format.
 
-**Long recordings and frame rate.** The training clips are short (median 124
-frames, about 2 s; 3 of 110 longer than 300 frames). 109 of 110 were filmed at
-60 frames/s, mostly in portrait. The networks see 300 frames.
-* With the frame rate entered, landmarks recorded at another rate are
-  resampled to 60 frames/s (linear interpolation between frames with a pose;
-  **resample to 60 fps**, on by default), so that per-frame velocity and
-  acceleration are on the training scale. 300 frames are then 5 s of the
-  recording.
-* By default the 300 frames start at the first frame with a pose. **Start at
-  frame** (an input frame number) analyzes another part. For a long
-  recording, the result says which frames were analyzed and offers **Analyze
-  another part**. The models score one 5 s window; parts are not combined.
-* Videos follow the research pipeline unchanged: the first 300 frames, no
-  resampling.
+**Long recordings and frame rate.** The training clips are short: tracked
+frames median 105 for typically developing (TD) children and 130 for autistic
+children. No TD clip had more than 188 tracked frames (about 3 s), while 15
+autistic clips had over 200. 109 of 110 clips were filmed at 60 frames/s,
+mostly in portrait. The networks see 300 frames, zero-padded as the clips
+were.
+* With the frame rate entered, a recording at another rate is resampled to
+  60 frames/s (linear interpolation between frames with a pose; **resample
+  to 60 fps**, on by default), so that per-frame velocity and acceleration
+  are on the training scale.
+* Up to 3 s of pose (180 frames at 60 fps) is scored in one pass, as in the
+  research pipeline.
+* A longer recording is **scored whole**: 2 s windows (the length of a
+  typical training clip) every second, each scored by the 15 models, and the
+  window scores averaged. Windows with under 1 s of tracked pose are
+  skipped. The result shows the whole-recording score, how many windows are
+  above the threshold and their range, and a **score over the recording**
+  chart (one bar per window). Click a bar to replay that window.
+* Why not longer windows: when the window is filled with more walking than
+  any TD training clip had, the models score it towards autism. TD clips
+  extended to 300 frames (played forward then backward, so with no jumps)
+  scored median 0.39, with 38% above the threshold, against 0.15 and 0% as
+  recorded.
+* **Start at frame** (an input frame number) scores one 2 s window from that
+  frame instead. **Analyze another part** keeps the file and settings.
+* Videos go through the same steps after MediaPipe Pose. A video with up to
+  3 s of pose scores as in the research pipeline.
+
+The result warns when:
+* body proportions are far from the training videos (torso length / shoulder
+  width outside 0.6–3.6; the training clips were 0.66–3.5). This happens when
+  image landmarks are given the wrong frame size. TD clips given a landscape
+  1920 × 1080 size instead of their portrait size scored median 0.67, with
+  58% above the threshold;
+* the legs barely move (training clips: 1st percentile of knee and ankle
+  movement 0.011 per frame at 60 fps). Standing or sitting scores high: TD
+  clips frozen on one frame scored median 0.65.
 
 "Detect automatically" tells the kinds apart: in hip-centred arrays the
 mid-hip point is within 0.05 of the origin (about 0.002 m for world
@@ -69,9 +92,11 @@ landmarks). In image landmarks it is 0.5 or more away. The result shows:
 * the model score (calibrated mean of the 15 members) on a 0–1 bar with the
   threshold, and whether it is above or below it;
 * the details: models in agreement, spread across models, frames with the
-  body tracked, frames discarded, input, frame rate (and resampling), the
-  frames analyzed, and processing time;
-* a note when too little of the recording was tracked, only part of it was
+  body tracked, input, frame rate (and resampling), the frames analyzed,
+  processing time, and for a whole recording the windows above threshold and
+  the range of window scores;
+* the warnings above, and a note when too little of the recording was
+  tracked, the score changes along the recording, only part of it was
   analyzed, or the models disagree;
 * a **movement replay**: the tracked skeleton, animated (play, pause, scrub,
   0.5–2× speed), above a timeline of the 15-frame blocks showing what fraction
@@ -91,7 +116,7 @@ container's URL. Set `PACE_CORS_ORIGINS` to that origin.
 |---|---|---|
 | GET | `/api/health` | status, number of members loaded (must be 15), device |
 | GET | `/api/models` | the release manifest: fold, seed, validation AUC, Platt parameters per member |
-| POST | `/api/predict` | multipart: `file` (video or `.npy`). For `.npy`: `width` and `height` in pixels (image landmarks), `fps`, `start` (input frame where the 300 frames begin; default the first pose), `match_fps` (resample to 60 fps when `fps` is given; default `true`), `landmarks` = `auto` (default), `mediapipe` or `prepared` (hip-centred) |
+| POST | `/api/predict` | multipart: `file` (video or `.npy`). For `.npy`: `width` and `height` in pixels (image landmarks), `fps`, `start` (input frame where one 2 s window begins), `whole` (score a long recording in windows; default `true`), `match_fps` (resample to 60 fps when `fps` is given; default `true`), `landmarks` = `auto` (default), `mediapipe` or `prepared` (hip-centred) |
 | GET | `/docs` | interactive OpenAPI page |
 
 ```bash
@@ -108,7 +133,14 @@ mask and the limb speeds. `input_type` is `video`, `mediapipe` or
 (`mediapipe`, `prepared` or `hip_centred`) and layout, the frame size and rate
 given, whether it was resampled, the number of frames and the window
 analyzed (`window_start_frame`, `window_frames`, `window_seconds`,
-`frames_outside_window`).
+`frames_outside_window`), and `body_ratio`. Videos have the same `landmarks`
+block. `mode` is `window` or `whole`. For a whole recording, `probability`
+is the mean of the window scores. `member_probabilities` holds each member's
+mean over the windows. `whole` lists every window (frames, seconds, score,
+spread, tracked frames, leg movement, selected blocks) and summary figures.
+`recording` holds the prepared positions for the replay; the page leaves it
+and `skeleton` out of the JSON download. `warnings` lists the checks that
+failed.
 
 ## Settings (environment variables)
 
@@ -132,8 +164,13 @@ analyzed (`window_start_frame`, `window_frames`, `window_seconds`,
   Pose run in the container. The 30 fps video and its landmarks saved as
   `(T, 33, 2)`, `(T, 33, 4)` with NaN gaps, `(T, 132)`, `(T, 99)`, Holistic
   `(T, 1662)` and float64 all score 0.91106 without resampling. World
-  landmarks score 0.910. Resampled to 60 fps, 5 s windows starting every
-  5 s across the recording score 0.910–0.916.
+  landmarks score 0.910. Scored whole (resampled to 60 fps, 33 windows of
+  2 s), it gives 0.863; 32 of 33 windows are above the threshold.
+* A recording alternating TD and autistic clips (prepared arrays of
+  `td_12, td_9, td_20, asd_2, asd_3, td_10, td_15, asd_5, asd_8` joined,
+  1,671 frames). The 2 s windows over the TD stretches score 0.13–0.19. Over
+  the autistic stretches they score 0.30–0.85. The whole-recording score is
+  0.378. With 5 s windows, the TD stretches scored 0.32–0.44.
 * The raw MediaPipe landmarks of the same child (`processed/keypoints/asd_1.npy`,
   1080 × 1920) also give 0.158868, and `td_12` (716 × 1540) gives 0.142281,
   the same as its prepared array.

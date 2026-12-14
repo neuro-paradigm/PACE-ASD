@@ -40,7 +40,7 @@ drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); setFile(e.dataTransfer.files[0]); };
 
 const isNpy = (f) => !!f && f.name.toLowerCase().endsWith(".npy");
-const TRAIN_FPS = 60, WINDOW = 300;
+const TRAIN_FPS = 60, SINGLE_MAX = 180, WIN = 120, STRIDE = 60;   // as the server
 const FLAT = { 66: 2, 99: 3, 132: 4, 258: 4, 1662: 4 };
 let npyInfo = null;
 
@@ -116,12 +116,17 @@ function syncNpyOpts() {
   }
 
   const hint = $("lm-hint"), resample = fps > 0 && $("lm-match").checked && Math.abs(fps - TRAIN_FPS) / TRAIN_FPS > 0.02;
-  const winIn = resample ? Math.round(WINDOW * fps / TRAIN_FPS) : WINDOW;     // input frames the models see
-  const long = info.frames > winIn;
-  hint.classList.toggle("warn", !!long);
+  const k = resample ? fps / TRAIN_FPS : 1;                    // input frames per analysis frame
+  const pose = info.detected != null ? info.detected : info.frames;
+  const long = pose / k > SINGLE_MAX;
+  hint.classList.toggle("warn", false);
+  const oneWin = $("lm-start").value !== "";
+  const nWin = Math.max(1, Math.ceil((info.frames / k - WIN) / STRIDE) + 1);
   hint.textContent = long
-    ? `The models see ${WINDOW} frames at a time (${(WINDOW / TRAIN_FPS).toFixed(0)} s at the training frame rate; training clips were about 2 s). ` +
-      `This recording has ${info.frames.toLocaleString()} frames, so ${winIn.toLocaleString()} of them are analyzed, starting at the first frame with a pose unless you set a start frame. Pick the part where the child walks towards the camera.`
+    ? (oneWin
+      ? `One 2 s window (${Math.round(WIN * k)} input frames) is scored, from frame ${Math.floor($("lm-start").value)}. Leave the start frame empty to score the whole recording.`
+      : `Scored whole: about ${nWin} windows of 2 s, one every second, averaged. 2 s is the length of a typical training clip; ` +
+        "the models were not trained on longer stretches of walking. Set a start frame to score one window only.")
     : image ? "Give the size of the video the landmarks came from: preprocessing converts them to pixels before centring and scaling."
       : "Hip-centred landmarks need no frame size. The frame rate lets the recording be matched to the 60 fps of the training videos.";
 }
@@ -206,6 +211,10 @@ $("res-part").onclick = () => {
 
 function partAnalyzed(r) {
   const lm = r.landmarks, v = r.video;
+  if (r.whole) {
+    const ws = r.whole.windows;
+    return `all · ${ws[0].start_frame}–${ws[ws.length - 1].end_frame}`;
+  }
   if (lm) {
     const toIn = lm.resampled ? lm.fps / lm.analysis_fps : 1;
     const a = lm.window_start_frame, b = a + Math.round(lm.window_frames * toIn) - 1;
@@ -218,7 +227,9 @@ function partAnalyzed(r) {
 function showError(msg) { $("err-msg").textContent = msg; view("v-err"); }
 
 function showResult(r, name) {
-  const { skeleton, ...details } = r;   // the replay data is left out of the JSON download
+  const { skeleton, recording, ...details } = r;   // the replay data is left out of the JSON download
+  const wh = r.whole;
+  lastShown = r; curWin = 0;
   lastResult = { file: name, analyzed: new Date().toISOString(), ...details };
 
   const probs = r.member_probabilities, n = probs.length;
@@ -227,6 +238,7 @@ function showResult(r, name) {
 
   $("res-file").textContent = name;
   $("res-score").textContent = fmt(r.probability);
+  $("res-score-label").textContent = wh ? "whole-recording score" : "model score";
   $("res-pill").className = `pill ${r.above_threshold ? "above" : "below"}`;
   $("res-pill").textContent = r.above_threshold ? "Above model threshold" : "Below model threshold";
   $("res-fill").style.width = `${Math.min(100, r.probability * 100)}%`;
@@ -238,8 +250,14 @@ function showResult(r, name) {
   const rows = [
     ["Models in agreement", `${agree} of ${n}`],
     ["Spread across models", `± ${fmt(r.probability_sd)}`],
-    ["Frames with body tracked", `${r.n_detected_frames} of 300`],
-    ["Frames discarded", r.n_frames_rejected_implausible],
+    ...(wh ? [
+      ["Windows above threshold", `${wh.n_above_threshold} of ${wh.n_windows}`],
+      ["Window scores", `${fmt(wh.min)} – ${fmt(wh.max)}`],
+      ["Frames tracked", `${(lm.frames_detected).toLocaleString()} of ${lm.frames.toLocaleString()}`],
+    ] : [
+      ["Frames with body tracked", `${r.n_detected_frames} of 300`],
+      ["Frames discarded", r.n_frames_rejected_implausible],
+    ]),
     ["Input", v ? `Video · ${v.width}×${v.height}` : !lm ? "Prepared array" : lm.format === "mediapipe" ? `MediaPipe · ${lm.width}×${lm.height}`
       : lm.format === "hip_centred" ? "World landmarks" : "Prepared array"],
     ["Frame rate", v ? `${fmt(v.fps, 0)} fps` : lm && lm.fps ? (lm.resampled ? `${fmt(lm.fps, 0)} → ${fmt(lm.analysis_fps, 0)} fps` : `${fmt(lm.fps, 0)} fps`) : "—"],
@@ -255,18 +273,22 @@ function showResult(r, name) {
   }
 
   const notes = [];
-  if (r.n_detected_frames < 30) notes.push("Very little of the recording was tracked. Re-record with the whole body in view.");
-  else if (r.n_detected_frames < 90) notes.push("Only a short stretch of walking was tracked, so the score is less certain.");
-  if (v && v.truncated_frames > 0) notes.push(`Only the first 300 frames were analyzed (${v.truncated_frames} frames ignored).`);
+  for (const w of r.warnings || []) notes.push(w);
+  if (wh && wh.n_above_threshold > 0 && wh.n_above_threshold < wh.n_windows)
+    notes.push(`The score changes along the recording (${fmt(wh.min)} to ${fmt(wh.max)}): ${wh.n_above_threshold} of ${wh.n_windows} windows are above the threshold. The chart below shows where.`);
+  if (!wh && r.n_detected_frames < 30) notes.push("Very little of the recording was tracked. Re-record with the whole body in view.");
+  else if (!wh && r.n_detected_frames < 90) notes.push("Only a short stretch of walking was tracked, so the score is less certain.");
   if (lm && lm.frames_outside_window > 0) notes.push(`Only frames ${partAnalyzed(r)} were analyzed (${fmt(lm.window_seconds, 1)} s of ` +
-    `${lm.duration_seconds ? fmt(lm.duration_seconds, 1) + " s" : "the recording"}). To score another part, choose Analyze another part and set a start frame.`);
-  $("res-part").classList.toggle("hidden", !(lm && lm.frames_outside_window > 0));
+    `${lm.duration_seconds ? fmt(lm.duration_seconds, 1) + " s" : "the recording"}). To score another part, choose Analyze another part and set a start frame; leave it empty to score the whole recording.`);
+  $("res-part").classList.toggle("hidden", !(lm && lm.frames_outside_window > 0 && !v));
   if (agree < Math.ceil(n * 0.75)) notes.push(`The models disagree (${agree} of ${n} on the same side of the threshold).`);
   $("res-notes").innerHTML = "";
   for (const t of notes) { const li = document.createElement("li"); li.textContent = t; $("res-notes").appendChild(li); }
 
   view("v-res");
-  renderReplay(r);
+  $("whole").classList.toggle("hidden", !wh);
+  if (wh) { renderWhole(r); selectWindow(0); }
+  else { $("rp-title").textContent = "Movement replay & selected segments"; renderReplay(r); }
   $("analyze").scrollIntoView({ behavior: "smooth" });
 }
 
@@ -419,10 +441,56 @@ function roundTop(x, y, w, h, r) {
   return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 }
 
+// ── whole recording: one bar per window ────────────────────────────────────
+let curWin = 0, lastShown = null;
+function renderWhole(r) {
+  const svg = $("c-whole"), wh = r.whole, ws = wh.windows, fps = r.recording.fps;
+  const W = svg.clientWidth || 600, H = 150, Lm = 30, R = 6, Tp = 12, B = 22;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.innerHTML = "";
+  const total = r.recording.positions.length / fps, pw = W - Lm - R;
+  const x = (t) => Lm + (t / total) * pw, y = (v) => Tp + (1 - v) * (H - Tp - B);
+  for (const t of [0.5, 1]) {
+    svg.appendChild(svgEl("line", { class: "grid", x1: Lm, x2: W - R, y1: y(t), y2: y(t) }));
+    svg.appendChild(svgEl("text", { x: Lm - 6, y: y(t) + 4, "text-anchor": "end" })).textContent = t;
+  }
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => total / s <= 8) || 600;
+  for (let t = 0; t <= total + 1e-6; t += step)
+    svg.appendChild(svgEl("text", { x: x(t), y: H - 5, "text-anchor": "middle" })).textContent = `${t} s`;
+  // each bar covers the stretch from its window's start to the next window's start
+  const strideS = wh.stride_frames / fps;
+  ws.forEach((w, i) => {
+    const t0 = w.start_seconds, t1 = Math.min(w.end_seconds, i + 1 < ws.length ? ws[i + 1].start_seconds : w.end_seconds, t0 + strideS);
+    const bx = x(t0) + 1, bw = Math.max(2, x(t1) - x(t0) - 2), v = w.probability;
+    const bar = svg.appendChild(svgEl("path", { class: `bar${i === curWin ? " on" : ""}`, "data-i": i, d: roundTop(bx, y(v), bw, y(0) - y(v), 3) }));
+    bar.appendChild(svgEl("title")).textContent =
+      `Window ${i + 1} of ${ws.length} · frames ${w.start_frame}–${w.end_frame} (${fmt(w.start_seconds, 1)}–${fmt(w.end_seconds, 1)} s)\n` +
+      `Score ${fmt(w.probability)} ± ${fmt(w.probability_sd)}${w.little_leg_movement ? " · legs barely move" : ""}`;
+    bar.onclick = () => selectWindow(i);
+  });
+  svg.appendChild(svgEl("line", { x1: Lm, x2: W - R, y1: y(0), y2: y(0), stroke: COL.axis }));
+  svg.appendChild(svgEl("line", { class: "thr", x1: Lm, x2: W - R, y1: y(r.threshold), y2: y(r.threshold) }));
+  $("wh-info").textContent = `${ws.length} windows of ${fmt(wh.window_seconds, 0)} s, every ${fmt(strideS, 0)} s · mean ${fmt(r.probability)}` +
+    (wh.n_windows_skipped ? ` · ${wh.n_windows_skipped} skipped (under 1 s tracked)` : "");
+}
+
+function selectWindow(i) {
+  const r = lastShown, w = r.whole.windows[i], rec = r.recording.positions;
+  curWin = i;
+  const s = w.start_analysis_frame + w.onset_frame, empty = Array.from({ length: 33 }, () => [0, 0]);
+  const n = r.whole.window_frames - w.onset_frame;           // the window, then zero padding as the models see it
+  const positions = Array.from({ length: T }, (_, k) => (k < n && rec[s + k]) || empty);
+  const valid = positions.map((p) => p.some((q) => q[0] !== 0 || q[1] !== 0));
+  renderReplay({ ...r, skeleton: { positions, valid }, selection: w.selection, onset_frame: w.onset_frame,
+    landmarks: { ...r.landmarks, window_start_analysis_frame: w.start_analysis_frame } });
+  rp.base = r;
+  $("rp-title").textContent = `Replay · window ${i + 1} of ${r.whole.windows.length} · score ${fmt(w.probability)}`;
+  $("c-whole").querySelectorAll(".bar").forEach((b) => b.classList.toggle("on", +b.dataset.i === i));
+}
+
 let resizeTimer;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (rp && !$("v-res").classList.contains("hidden")) { renderSelection(); drawFrame(); } }, 150);
+  resizeTimer = setTimeout(() => { if (rp && !$("v-res").classList.contains("hidden")) { if (rp.base) renderWhole(rp.base); renderSelection(); drawFrame(); } }, 150);
 });
 
 $("res-json").onclick = () => {

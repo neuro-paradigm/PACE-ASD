@@ -146,3 +146,9 @@ a { color: inherit; }
 .check-row { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ink); font-size: 14px; }
 .check-row input { width: 18px; height: 18px; accent-color: var(--brand-2); }
 .opt-hint.warn { color: #7a5300; background: #fff5dc; padding: 10px 12px; border-radius: 10px; }
+.whole { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+.whole .bar { fill: var(--brand-2); opacity: .45; cursor: pointer; transition: opacity .15s; }
+.whole .bar:hover { opacity: .75; }
+.whole .bar.on { fill: var(--brand); opacity: 1; }
+.whole .thr { stroke: var(--ink-2); stroke-dasharray: 4 3; }
+.legend i.dash { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed var(--ink-2); vertical-align: 3px; background: none; }

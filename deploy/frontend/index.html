@@ -70,7 +70,7 @@
           </div>
           <div class="opt-row">
             <label class="opt">Frame rate (fps)<input id="lm-fps" type="number" min="1" step="any" placeholder="e.g. 30"></label>
-            <label class="opt">Start at frame<input id="lm-start" type="number" min="0" step="1" placeholder="first pose"></label>
+            <label class="opt">Start at frame<input id="lm-start" type="number" min="0" step="1" placeholder="whole recording"></label>
             <label class="opt check" id="lm-match-wrap"><span>Training frame rate</span>
               <span class="check-row"><input type="checkbox" id="lm-match" checked> resample to 60 fps</span></label>
           </div>
@@ -98,7 +98,7 @@
         <div class="res-head">
           <div>
             <p class="eyebrow" id="res-file"></p>
-            <div class="score"><span id="res-score"></span><small>model score</small></div>
+            <div class="score"><span id="res-score"></span><small id="res-score-label">model score</small></div>
           </div>
           <span class="pill" id="res-pill"></span>
         </div>
@@ -111,9 +111,22 @@
         <dl class="details" id="res-details"></dl>
         <ul class="notes" id="res-notes"></ul>
 
+        <div class="whole hidden" id="whole">
+          <div class="replay-head">
+            <h3>Score over the recording</h3>
+            <span id="wh-info"></span>
+          </div>
+          <svg class="chart" id="c-whole" role="img" aria-label="Score of each 5-second window along the recording"></svg>
+          <div class="legend">
+            <span><i style="background:var(--brand-2)"></i>score of one 2 s window (all 15 models)</span>
+            <span><i class="dash"></i>threshold</span>
+            <span>Click a bar to replay that window.</span>
+          </div>
+        </div>
+
         <div class="replay">
           <div class="replay-head">
-            <h3>Movement replay &amp; selected segments</h3>
+            <h3 id="rp-title">Movement replay &amp; selected segments</h3>
             <span id="rp-info"></span>
           </div>
           <div class="canvas-box">
